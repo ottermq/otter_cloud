@@ -19,6 +19,10 @@ in a shared PostgreSQL cluster behind PgBouncer, not a server of their own.
 §4 and §6.1 are new; the jail-per-instance design moves to §6.2 as the
 future dedicated tier.
 
+Update 2026-12-18: **VMs** (Q28 amended, Q29, #234). §6.3 describes the
+`vm` driver; §7 adds SSH through an edge jump host, an HTTPS hostname per
+VM, and their PF rules.
+
 Related: [feasibility](feasibility.md) · [domain model](domain-model.md) ·
 [security](security.md) · [roadmap](roadmap.md) ·
 [open questions](open-questions.md) · [JailDeck scope](jaildeck-scope.md).
@@ -160,6 +164,7 @@ One binary, subcommands `api`, `worker`, `admin`, `migrate`.
 | `instances` | Instance CRUD, ownership, quota, **placement + capacity**, lifecycle commands → operations | api |
 | `operations` | Claim with lease, step execution, retries, reconciler loop | worker |
 | `postgres` | Service driver: steps for create/start/stop/delete/reset of a database in a shared cluster (later: of a dedicated instance) | worker |
+| `vm` | Service driver for VMs (Q29, §6.3): create, start, stop, restart and delete a guest on its account's network | worker |
 | `jaildeck` | Small HTTP client for the JailDeck API (unix socket) | worker |
 | `backup` | Snapshot and dump schedules, retention from `backup_records`, the off-site `Target` implementations | worker |
 | `audit` | Append-only audit events | both |
@@ -172,7 +177,8 @@ Rules:
 - Only the `jaildeck` package knows JailDeck's API shape.
 - Service drivers speak in domain steps (shared:
   `EnsureRole`, `EnsureDatabase`, `EnsurePoolEntry`; dedicated:
-  `EnsureJail`, `EnsureDataset`, `EnsureBootstrapped`, `EnsureRole`).
+  `EnsureJail`, `EnsureDataset`, `EnsureBootstrapped`, `EnsureRole`;
+  VM: `EnsureNetwork`, `EnsureGuest`, `EnsureRunning`).
 - The api subcommand never loads the `jaildeck` package's credentials.
   The api deployment has none to load.
 
@@ -589,6 +595,38 @@ Then:
    implicitly. Retained datasets count against node disk, not the
    customer's quota.
 
+### 6.3 VMs (M9 VM MVP; Q28, Q29)
+
+A VM is an instance of service type `vm`: a bhyve guest that JailDeck
+creates with vm-bhyve from one of its image templates, with a cloud-init
+seed (JD-019, JD-038). The customer gets root on it (Q25); nothing of
+the platform runs inside it.
+
+- **Create:** the api records the instance with its flavor (vCPU, RAM,
+  disk), its image and the customer's SSH public key, and queues a
+  `create` (§5). The worker ensures the account's network, then the guest
+  with an idempotent `PUT /api/vms/{name}` (JD-041): the seed carries the
+  key and no password, vCPUs are pinned, disk0 is a clone of the image,
+  and the guest's labels are `otter:role=tenant-vm` and its instance id.
+  JailDeck picks the address on the network (JD-047). The worker's
+  limited token reaches only guests and networks with Otter's labels
+  (ottermq/jaildeck#297).
+- **Network:** one JailDeck tenant network per account (JD-043), labelled
+  `otter:role=tenant`, a `/24` out of the node's range, created with the
+  account's first VM and destroyed after its last. JailDeck's networks
+  route nothing between each other, so one account's VMs can't reach
+  another's.
+- **Lifecycle:** start, stop and restart through JailDeck; delete is a
+  stopped guest destroyed with its disk (`confirm=<name>`), then its
+  route and, after the account's last VM, its network. No final copy is
+  kept: VMs have no backups in the MVP, and the portal says so.
+- **Reconciler and health:** as for databases (§5): a guest gone behind
+  the platform's back is `failed` and alerts, never recreated; a guest
+  JailDeck reports stopped while the platform says `running` is
+  `degraded`. `otter_instance_up` covers VMs.
+- **Placement:** a node with the flavor's RAM and disk free, counting what
+  the node keeps for itself, its jails and its clusters (§8).
+
 ## 7. Networking
 
 ```
@@ -661,9 +699,26 @@ Then:
   (`feasibility.md` §8.1).
 - **Portal:** `https://cloud.otter-labs.com` → Traefik → WireGuard →
   `otter-api:8080`, which serves both the SPA and `/api`.
+- **VMs (Q29):**
+  - **SSH:** a jump account on the edge that can only forward, to VM
+    addresses over the tunnel: `ssh -J jump@ssh.otter-labs.com
+    <user>@<vm address>`. It has no shell, and it can't forward to the
+    node, the edge itself or anything outside the nodes' VM networks. The
+    portal shows the exact command.
+  - **HTTPS:** `https://<vm>.vm.otter-labs.com`, a wildcard certificate
+    by DNS-01 as for databases. The edge config endpoint adds an HTTP
+    router per running VM, by host, to one port on the VM (8080 unless
+    the customer sets another). Nothing else on a VM is reachable from
+    outside.
+  - **PF:** a VM reaches the internet and nothing on the node: not the
+    host, the LAN, the platform's jails, the clusters or another account's
+    network. Outbound 25 is blocked. Block rules carry no address family,
+    so they hold for IPv6 too.
+  - **Egress:** in the MVP, through the node's own NAT, acceptable while
+    only the owner's account has VMs. Before anyone else does: through
+    the edge (`route-to wg0`), never the node's address; 25, 465 and 587
+    blocked; rate limits.
 - **IPv6:** out of scope for the MVP.
-- **Future VMs:** egress via the edge (`route-to wg0`), never the home IP;
-  ports 25/465/587 blocked; rate limits.
 
 ## 8. Billing and entitlement
 

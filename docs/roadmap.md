@@ -138,6 +138,7 @@ work, mostly evenings at the console rather than code.
 | E10 (#15) | Operability and beta readiness | Monitoring, alerts, isolation checks, secret rotation, security checklist, terms | M0, M7 |
 | E11 (#195) | Compute launcher | The portal's "New" for VMs and app jails, template catalogue, resource pools in plans (Q28) | M14 |
 | E12 (#196) | App jails | Managed apps in hardened jails: templates, drivers, edge routes, per-type backups (Q13) | M10 |
+| E13 (#233) | VMs | Linux VMs on bhyve through JailDeck: the `vm` driver, a network per account, SSH and HTTPS through the edge (Q29) | M9 |
 
 ---
 
@@ -391,13 +392,49 @@ simulations (worker stopped, WireGuard down).
 
 ---
 
+## M9: VM MVP
+
+**Depends on:** M6; ottermq/jaildeck#297. Doesn't wait for M7 (Q28
+amended).
+
+Goal: a customer opens the portal, picks a Linux image and a flavor, gives
+an SSH key, and gets a running VM, reachable over SSH through the edge and
+over HTTPS at its own hostname (Q29, `architecture.md` §6.3). The owner's
+own account first: nobody else gets a VM until it egresses through the
+edge, abuse terms exist and VMs have backups.
+
+### Issues
+
+| # | Issue | Labels | Epic | Acceptance |
+|---|---|---|---|---|
+| M9-01 (#234) | Decide: VMs before the beta (amend Q28) | decision, documentation | E13 | Q28 amended and Q29 recorded; this section; `architecture.md` §6.3 and §7 |
+| M9-02 (#235) | Catalog: VM service type, flavors and images | enhancement | E13 | `GET /api/catalog` lists VM flavors and images; seeding idempotent; an image no node has prepared isn't offered |
+| M9-03 (#236) | VM entitlements and placement by RAM and disk | enhancement | E13 | Over a limit → 409 naming it; 20 parallel creates against a count of 1 → exactly 1; no node with the RAM → 503 |
+| M9-04 (#237) | API: create and manage a VM instance | enhancement | E13 | Cross-account → 404; a replayed create creates nothing twice; a bad key → 400; no password ever |
+| M9-05 (#238) | JailDeck client: guests and tenant networks | enhancement, jaildeck | E13 | Contract tests pass against the pinned JailDeck |
+| M9-06 (#239) | Worker `vm` driver, reconciler and health | enhancement | E13 | A VM answers SSH with the customer's key; a rerun changes nothing; a killed worker leaves no duplicate or orphan |
+| M9-07 (#240) | A network per account and PF isolation for VMs | security, ops | E13 | Every probe from a VM as expected over IPv4 and IPv6; two accounts' VMs can't reach each other; 25 blocked |
+| M9-08 (#241) | SSH to a VM through a jump host on the edge | ops, security | E13 | The command shown connects; the jump account has no shell and forwards only to VM addresses |
+| M9-09 (#242) | HTTPS hostname per VM at the edge | enhancement, ops | E13 | An app on the VM's port answers at its hostname with a valid certificate; gone after stop or delete |
+| M9-10 (#243) | Portal: New VM and the VM page | enhancement | E13 | Create, connect, open the hostname, stop and delete, in a browser |
+| M9-11 (#244) | Node ready for VMs: images, capacity, token, alerts | ops | E13 | JailDeck reports VMs ready; the new token documented; alert rules tested |
+
+### Completion criteria
+
+The owner creates a VM from the portal, connects with the ssh command it
+shows, serves an app at its hostname, and deletes it, leaving nothing
+behind on the node or the edge; the isolation probes from a VM pass.
+
+---
+
 ## Post-MVP (re-evaluate after the beta)
 
 Otter is more than a DBaaS (Q28): after the beta, customers choose
 **compute** from a launcher (a VM or an app jail), and databases stay an
 always-available option beside it. Milestone numbers are names, not order.
-The planned order after the beta is **M8, M14, M10, M9, M13**; M8b, M11
-and M12 come when needed.
+**M9 VM MVP comes first** (Q28 amended, Q29, 2026-12-18), for the owner's
+own account; it doesn't wait for the beta. After the beta the order is
+**M8, M14, M10, the rest of M9, M13**; M8b, M11 and M12 come when needed.
 
 | Milestone | Content | Prerequisite |
 |---|---|---|
@@ -405,7 +442,7 @@ and M12 come when needed.
 | M8b Split profile | Move `otter api` and the platform DB to a separate box or VPS; a dedicated WireGuard link for worker → DB | Optional; any time after M5 |
 | M14 Launcher | The portal's "New" offers compute (VM or app jail, each from a template catalogue), with databases as their own always-available section; plans grant **resource pools** (CPU, RAM, disk) for compute beside the existing database limits; instance pages that work for any `service_type` | Beta |
 | M10 App jails | Managed services in hardened VNET jails, no customer shell (Q13): a template and a driver per app; edge routes for HTTP by host and for TCP with SNI; per-type backups (ZFS snapshot and send). Redis, RabbitMQ, Grafana, then **OtterMQ and GoodiesDB as dogfooded managed services** | M14; GoodiesDB production readiness ([ottermq/goodiesdb#36](https://github.com/ottermq/goodiesdb/issues/36)) |
-| M9 VMs | Otter `vm` driver with cloud-init on JailDeck's Virtual Machines milestone; OS templates (Debian, Arch, FreeBSD, …) and app recipes; SSH via the edge; VM egress with abuse controls. Root access lives here, not in jails (Q25) | JailDeck's VM milestone (JD-019 spike), tenant networks (jaildeck#118) and an idempotent VM create; RAM capacity; abuse terms |
+| M9 VMs, beyond the MVP | After [M9 VM MVP](#m9-vm-mvp), which has the `vm` driver, a network per account, and SSH and HTTPS through the edge: VM backups (ZFS snapshots and sends), egress through the edge with abuse controls, more OS templates (FreeBSD, …) and app recipes. Root access lives here, not in jails (Q25) | The MVP; abuse terms; RAM capacity. JailDeck's side (VMs, tenant networks, idempotent create) is done |
 | M11 Second node | Second worker and JailDeck, a tenant subnet and WireGuard peer; placement already supports it | Demand |
 | M12 Real payments | A payment provider in `billing`, webhooks → `payment_status`; Brazilian options (Pix, Mercado Pago, Stripe BR) | Legal and tax; TOTP; external review |
 | M13 Dedicated instances | One VNET jail per instance (`architecture.md` §6.2) as a paid tier; `postgresql-dedicated` service type and flavors (Q12's original values) | Beta feedback (JailDeck's side is ready) |
