@@ -14,6 +14,21 @@ Before 1.0 breaking changes are allowed, but never silent.
 
 ### Added
 
+- VM quotas and placement (#236, M9 VM MVP). Plans grant VMs a count
+  (`max_vms`) and a total disk (`max_vm_storage_gb`), and memory and vCPUs
+  are now the VMs' limits; database limits count databases only. A new
+  plan, `founder-vms` (not public): the Founder Beta's databases plus 2
+  VMs, 4 GB, 4 vCPUs, 80 GB. `instances.Create` creates a VM from a VM
+  flavor, an offered image and an SSH public key (ed25519, ECDSA, or RSA
+  of 3072 bits or more; stored without its comment). Placement picks an
+  active node that hosts VMs and has the image ready, with the memory,
+  vCPUs and disk free (its clusters' reservations counted), the most
+  free memory first; an account's VMs stay on one node, where its
+  network is. `otter admin node set` changes a node's capacities and
+  service types; a type the node still holds instances of can't be
+  removed. **API:** the subscription's `limits` gain `vms` and
+  `vm_storage_gb` (with `memory_mb` and `vcpu`) on a plan with VMs.
+
 - VMs in the catalog (#235, M9 VM MVP): the `vm` service type, flavors
   `vm-small` (1 vCPU, 1 GB, 20 GB disk) and `vm-medium` (2 vCPU, 2 GB,
   40 GB), and the images a VM can be created from, reviewed in
@@ -227,6 +242,10 @@ Before 1.0 breaking changes are allowed, but never silent.
   connections) and nodes; `vm_images`, synced from `images.json`;
   `node_vm_images`, each node's image templates, which a node's worker
   may write for its own node only.
+- `0027_vm_placement`: `max_vms` and `max_vm_storage_gb` on plans and
+  subscriptions; `instances` takes service type `vm`, with `image_code`
+  and `ssh_public_key` and no cluster; `otter_admin` may update a node's
+  capacities and service types.
 
 ## v0.6.0 (2026-11-03): M6 Customer Portal
 

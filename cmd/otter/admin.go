@@ -38,6 +38,7 @@ func adminCommands() []command {
 		{"node list", "list nodes and their capacity", runNodeList},
 		{"node drain", "stop placing anything new on a node", runNodeDrain},
 		{"node activate", "let placement use a drained node again", runNodeActivate},
+		{"node set", "change a node's capacities or the service types it hosts", runNodeSet},
 		{"cluster add", "record a shared PostgreSQL cluster on a node", runClusterAdd},
 		{"cluster list", "list clusters and their capacity", runClusterList},
 		{"cluster drain", "stop placing new databases on a cluster", runClusterDrain},

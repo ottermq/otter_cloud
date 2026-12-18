@@ -240,6 +240,75 @@ func queryClusters(ctx context.Context, db DB, tail string, args ...any) ([]Clus
 	})
 }
 
+// NodeSettings are what UpdateNode may change; nil leaves one as it is.
+type NodeSettings struct {
+	CapacityMemoryMB  *int
+	CapacityVCPU      *int
+	CapacityStorageGB *int
+	ServiceTypes      []catalog.ServiceType
+}
+
+// ErrServiceTypeInUse means the node still holds instances of a service
+// type the change would take away.
+var ErrServiceTypeInUse = errors.New("the node still holds instances of a service type this removes; delete or move them first")
+
+// UpdateNode changes a node's capacities and service types, and returns
+// the node before and after. A capacity below what is placed is allowed:
+// placement then puts nothing more there. Run it in a transaction with
+// the audit event.
+func UpdateNode(ctx context.Context, db DB, name string, s NodeSettings) (before, after Node, err error) {
+	row := db.QueryRow(ctx, `SELECT `+nodeColumns+` FROM infrastructure_nodes WHERE name = $1 FOR UPDATE`, name)
+	before, err = scanNode(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Node{}, Node{}, ErrNodeNotFound
+	}
+	if err != nil {
+		return Node{}, Node{}, fmt.Errorf("look up %s: %w", name, err)
+	}
+	after = before
+	for _, p := range []struct {
+		from *int
+		to   *int
+	}{{s.CapacityMemoryMB, &after.CapacityMemoryMB}, {s.CapacityVCPU, &after.CapacityVCPU}, {s.CapacityStorageGB, &after.CapacityStorageGB}} {
+		if p.from != nil {
+			if *p.from < 0 {
+				return Node{}, Node{}, errors.New("capacities must not be negative")
+			}
+			*p.to = *p.from
+		}
+	}
+	if s.ServiceTypes != nil {
+		if len(s.ServiceTypes) == 0 {
+			return Node{}, Node{}, errors.New("name at least one service type the node may host")
+		}
+		for _, t := range s.ServiceTypes {
+			if !t.Valid() {
+				return Node{}, Node{}, fmt.Errorf("unknown service type %q", t)
+			}
+		}
+		after.ServiceTypes = s.ServiceTypes
+	}
+	types := make([]string, len(after.ServiceTypes))
+	for i, t := range after.ServiceTypes {
+		types[i] = string(t)
+	}
+	var inUse bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM instances WHERE node_id = $1 AND status <> 'deleted' AND NOT service_type = ANY ($2))`,
+		before.ID, types).Scan(&inUse); err != nil {
+		return Node{}, Node{}, fmt.Errorf("check %s's instances: %w", name, err)
+	}
+	if inUse {
+		return Node{}, Node{}, ErrServiceTypeInUse
+	}
+	if _, err := db.Exec(ctx, `
+		UPDATE infrastructure_nodes SET capacity_memory_mb = $2, capacity_vcpu = $3, capacity_storage_gb = $4,
+			service_types = $5, updated_at = now() WHERE id = $1`,
+		before.ID, after.CapacityMemoryMB, after.CapacityVCPU, after.CapacityStorageGB, types); err != nil {
+		return Node{}, Node{}, fmt.Errorf("update %s: %w", name, err)
+	}
+	return before, after, nil
+}
+
 // StatusChange is what SetNodeStatus or SetClusterStatus did.
 type StatusChange struct {
 	ID       string

@@ -44,10 +44,10 @@ func Subscribe(ctx context.Context, db DB, accountID, planCode string) (Subscrip
 		plan   Plan
 	)
 	err := db.QueryRow(ctx, `
-		SELECT id, code, name, price_minor, max_instances, max_storage_gb, max_connections, max_memory_mb, max_vcpu
+		SELECT id, code, name, price_minor, max_instances, max_storage_gb, max_connections, max_memory_mb, max_vcpu, max_vms, max_vm_storage_gb
 		FROM plans WHERE code = $1 AND active`, planCode).
 		Scan(&planID, &plan.Code, &plan.Name, &plan.PriceMinor,
-			&plan.Instances, &plan.StorageGB, &plan.Connections, &plan.MemoryMB, &plan.VCPU)
+			&plan.Instances, &plan.StorageGB, &plan.Connections, &plan.MemoryMB, &plan.VCPU, &plan.VMs, &plan.VMStorageGB)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Subscription{}, ErrPlanNotFound
 	}
@@ -63,11 +63,11 @@ func Subscribe(ctx context.Context, db DB, accountID, planCode string) (Subscrip
 	l := plan.Limits
 	err = db.QueryRow(ctx, `
 		INSERT INTO subscriptions (account_id, plan_id, status, payment_status, requires_payment,
-			max_instances, max_storage_gb, max_connections, max_memory_mb, max_vcpu)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			max_instances, max_storage_gb, max_connections, max_memory_mb, max_vcpu, max_vms, max_vm_storage_gb)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		RETURNING id, starts_at, created_at`,
 		accountID, planID, s.Status, s.PaymentStatus, plan.RequiresPayment(),
-		l.Instances, l.StorageGB, l.Connections, l.MemoryMB, l.VCPU).
+		l.Instances, l.StorageGB, l.Connections, l.MemoryMB, l.VCPU, l.VMs, l.VMStorageGB).
 		Scan(&s.ID, &s.StartsAt, &s.CreatedAt)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "subscriptions_one_open_per_account" {
@@ -114,14 +114,14 @@ func ListSubscriptions(ctx context.Context, db DB) ([]Subscription, error) {
 }
 
 const subscriptionColumns = `s.id, s.account_id, p.code, p.name, s.status, s.payment_status,
-	s.max_instances, s.max_storage_gb, s.max_connections, s.max_memory_mb, s.max_vcpu,
+	s.max_instances, s.max_storage_gb, s.max_connections, s.max_memory_mb, s.max_vcpu, s.max_vms, s.max_vm_storage_gb,
 	s.starts_at, s.ends_at, s.created_at`
 
 func scanSubscription(row pgx.CollectableRow) (Subscription, error) {
 	var s Subscription
 	l := &s.Limits
 	err := row.Scan(&s.ID, &s.AccountID, &s.PlanCode, &s.PlanName, &s.Status, &s.PaymentStatus,
-		&l.Instances, &l.StorageGB, &l.Connections, &l.MemoryMB, &l.VCPU,
+		&l.Instances, &l.StorageGB, &l.Connections, &l.MemoryMB, &l.VCPU, &l.VMs, &l.VMStorageGB,
 		&s.StartsAt, &s.EndsAt, &s.CreatedAt)
 	return s, err
 }
@@ -144,14 +144,14 @@ func AccountEntitlement(ctx context.Context, db DB, accountID string) (Entitleme
 	var e Entitlement
 	l := &e.Limits
 	err := db.QueryRow(ctx, `
-		SELECT s.id, p.name, s.max_instances, s.max_storage_gb, s.max_connections, s.max_memory_mb, s.max_vcpu
+		SELECT s.id, p.name, s.max_instances, s.max_storage_gb, s.max_connections, s.max_memory_mb, s.max_vcpu, s.max_vms, s.max_vm_storage_gb
 		FROM subscriptions s JOIN plans p ON p.id = s.plan_id
 		WHERE s.account_id = $1
 		  AND s.status = 'active'
 		  AND s.payment_status IN ('not_required', 'current')
 		  AND s.starts_at <= now()
 		  AND (s.ends_at IS NULL OR s.ends_at > now())`, accountID).
-		Scan(&e.SubscriptionID, &e.PlanName, &l.Instances, &l.StorageGB, &l.Connections, &l.MemoryMB, &l.VCPU)
+		Scan(&e.SubscriptionID, &e.PlanName, &l.Instances, &l.StorageGB, &l.Connections, &l.MemoryMB, &l.VCPU, &l.VMs, &l.VMStorageGB)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Entitlement{}, nil
 	}
@@ -183,11 +183,11 @@ func OpenSubscription(ctx context.Context, db DB, accountID string) (Summary, bo
 	l := &s.Limits
 	err := db.QueryRow(ctx, `
 		SELECT p.name, p.price_minor, p.currency, p."interval", s.status, s.payment_status,
-			s.max_instances, s.max_storage_gb, s.max_connections, s.max_memory_mb, s.max_vcpu, s.starts_at, s.ends_at
+			s.max_instances, s.max_storage_gb, s.max_connections, s.max_memory_mb, s.max_vcpu, s.max_vms, s.max_vm_storage_gb, s.starts_at, s.ends_at
 		FROM subscriptions s JOIN plans p ON p.id = s.plan_id
 		WHERE s.account_id = $1 AND s.status IN ('pending', 'active', 'suspended')`, accountID).
 		Scan(&s.PlanName, &s.PriceMinor, &s.Currency, &s.Interval, &s.Status, &s.PaymentStatus,
-			&l.Instances, &l.StorageGB, &l.Connections, &l.MemoryMB, &l.VCPU, &s.StartsAt, &s.EndsAt)
+			&l.Instances, &l.StorageGB, &l.Connections, &l.MemoryMB, &l.VCPU, &l.VMs, &l.VMStorageGB, &s.StartsAt, &s.EndsAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Summary{}, false, nil
 	}

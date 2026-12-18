@@ -28,6 +28,7 @@ var (
 	ErrNoCapacity          = errors.New("there is no room for a new database right now; try again later")
 	ErrIdempotencyMismatch = errors.New("this Idempotency-Key was already used for a different request")
 	ErrExpiryTooSoon       = fmt.Errorf("an expiry must be at least %s away", MinLifetime)
+	ErrVMExpiry            = errors.New("a VM can't expire or be ephemeral yet")
 )
 
 // MinLifetime is how far ahead an expiry must be when it is set: an
@@ -55,7 +56,7 @@ func checkExpiry(ctx context.Context, db DB, expiresAt *time.Time) error {
 // QuotaError means the instance would take the account past one of its
 // subscription's limits. It names the limit.
 type QuotaError struct {
-	Limit     string // "instances", "storage_gb", "connections", "memory_mb", "vcpu"
+	Limit     string // "instances", "storage_gb", "connections", "vms", "vm_storage_gb", "memory_mb", "vcpu"
 	Allowed   int
 	Used      int
 	Requested int
@@ -82,6 +83,11 @@ type CreateRequest struct {
 	// DBDomain is the zone the instance's public hostname goes under
 	// (#103); empty, it gets no endpoint until one is configured.
 	DBDomain string
+
+	// A VM's (Q29): the image it is created from and the customer's SSH
+	// public key, which cloud-init gives the image's login user.
+	ImageCode string
+	SSHKey    string
 }
 
 // PublicPort is where customers reach every database: the edge's
@@ -114,6 +120,7 @@ type Instance struct {
 	ExpiresAt      *time.Time
 	Ephemeral      bool
 	CreatedAt      time.Time
+	ImageCode      *string // a VM's
 }
 
 // Operation is a queued job for an instance (domain-model.md Operation).
@@ -139,12 +146,14 @@ type Created struct {
 
 var instanceNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 
-// Create records a new shared database and queues its create operation,
-// after checking, in this order and under the locks domain-model.md §5
-// describes: the account is active (its row locked, so the account's
-// creates serialise), its subscription entitles it, the flavor exists, the
-// account's quota has room, and a cluster has capacity (its lock held while
-// it is chosen). Nothing touches a node: a worker runs the operation later.
+// Create records a new instance, a shared database or a VM as its flavor
+// says, and queues its create operation, after checking, in this order and
+// under the locks domain-model.md §5 describes: the account is active (its
+// row locked, so the account's creates serialise), its subscription
+// entitles it, the flavor exists (and for a VM, the image and the SSH key),
+// the account's quota has room, and a cluster, or for a VM a node, has
+// capacity (its lock held while it is chosen). Nothing touches a node: a
+// worker runs the operation later.
 //
 // tx must be a transaction; the caller adds the audit event and commits.
 // On an error the caller rolls back.
@@ -184,8 +193,29 @@ func Create(ctx context.Context, tx pgx.Tx, r CreateRequest) (Created, error) {
 	if err != nil {
 		return Created{}, err
 	}
-	if f.ServiceType != catalog.PostgreSQL || f.MaxConnections == nil {
-		// Not a database's flavor: VMs are created another way (#237).
+	var (
+		image  catalog.OfferedImage
+		sshKey string
+	)
+	switch f.ServiceType {
+	case catalog.PostgreSQL:
+		if f.MaxConnections == nil {
+			return Created{}, catalog.ErrFlavorNotFound
+		}
+	case catalog.VM:
+		if r.ExpiresAt != nil || r.Ephemeral {
+			return Created{}, ErrVMExpiry
+		}
+		if sshKey, err = NormalizeSSHKey(r.SSHKey); err != nil {
+			return Created{}, err
+		}
+		if image, err = catalog.OfferedImageByCode(ctx, tx, r.ImageCode); err != nil {
+			return Created{}, err
+		}
+		if image.MinDiskGB > f.StorageGB {
+			return Created{}, ErrImageTooBig
+		}
+	default:
 		return Created{}, catalog.ErrFlavorNotFound
 	}
 	if err := checkQuota(ctx, tx, r.AccountID, ent.Limits, f); err != nil {
@@ -201,6 +231,14 @@ func Create(ctx context.Context, tx pgx.Tx, r CreateRequest) (Created, error) {
 		return Created{}, ErrInstanceNameTaken
 	}
 
+	infraName, err := newInfraName()
+	if err != nil {
+		return Created{}, err
+	}
+	if f.ServiceType == catalog.VM {
+		return createVM(ctx, tx, r, f, image, sshKey, infraName)
+	}
+
 	alloc := Allocation{StorageGB: f.StorageGB, Connections: *f.MaxConnections}
 	cluster, ok, err := placeShared(ctx, tx, alloc)
 	if err != nil {
@@ -210,10 +248,6 @@ func Create(ctx context.Context, tx pgx.Tx, r CreateRequest) (Created, error) {
 		return Created{}, ErrNoCapacity
 	}
 
-	infraName, err := newInfraName()
-	if err != nil {
-		return Created{}, err
-	}
 	in := Instance{AccountID: r.AccountID, Name: r.Name, ServiceType: f.ServiceType, FlavorCode: f.Code,
 		StorageGB: f.StorageGB, MaxConnections: f.MaxConnections, ClusterID: cluster.ID, NodeID: cluster.NodeID,
 		InfraName: infraName, ExpiresAt: r.ExpiresAt, Ephemeral: r.Ephemeral}
@@ -272,7 +306,8 @@ func replay(ctx context.Context, tx pgx.Tx, r CreateRequest) (Created, bool, err
 		return Created{}, false, fmt.Errorf("look up Idempotency-Key: %w", err)
 	}
 	if op.Kind != "create" || in.Name != r.Name || in.FlavorCode != r.FlavorCode ||
-		in.Ephemeral != r.Ephemeral || !sameTime(in.ExpiresAt, r.ExpiresAt) {
+		in.Ephemeral != r.Ephemeral || !sameTime(in.ExpiresAt, r.ExpiresAt) ||
+		in.ImageCode != nil && *in.ImageCode != r.ImageCode {
 		return Created{}, true, ErrIdempotencyMismatch
 	}
 	c.Replayed = true
@@ -282,29 +317,40 @@ func replay(ctx context.Context, tx pgx.Tx, r CreateRequest) (Created, bool, err
 // instanceColumns are an instance's columns, for a query that calls the
 // table i.
 const instanceColumns = `i.id, i.account_id, i.name, i.service_type, i.flavor_code, i.storage_gb, i.max_connections,
-	i.cluster_id, i.node_id, i.infra_name, i.desired_state, i.status, i.health, i.expires_at, i.ephemeral, i.created_at`
+	coalesce(i.cluster_id::text, ''), i.node_id, i.infra_name, i.desired_state, i.status, i.health, i.expires_at, i.ephemeral, i.created_at, i.image_code`
 
 func instanceDest(in *Instance) []any {
 	return []any{&in.ID, &in.AccountID, &in.Name, &in.ServiceType, &in.FlavorCode, &in.StorageGB, &in.MaxConnections,
-		&in.ClusterID, &in.NodeID, &in.InfraName, &in.DesiredState, &in.Status, &in.Health, &in.ExpiresAt, &in.Ephemeral, &in.CreatedAt}
+		&in.ClusterID, &in.NodeID, &in.InfraName, &in.DesiredState, &in.Status, &in.Health, &in.ExpiresAt, &in.Ephemeral, &in.CreatedAt, &in.ImageCode}
 }
 
-// checkQuota compares what the account holds, plus f, with its limits.
+// checkQuota compares what the account holds, plus f, with its limits: a
+// database's against the database limits, a VM's against the VM limits.
 func checkQuota(ctx context.Context, tx pgx.Tx, accountID string, l billing.Limits, f catalog.Flavor) error {
 	u, err := AccountUsage(ctx, tx, accountID)
 	if err != nil {
 		return err
 	}
-	for _, c := range []struct {
+	type check struct {
 		limit                    string
 		allowed, used, requested int
-	}{
-		{"instances", l.Instances, u.Instances, 1},
-		{"storage_gb", l.StorageGB, u.StorageGB, f.StorageGB},
-		{"connections", l.Connections, u.Connections, deref(f.MaxConnections)},
-		{"memory_mb", l.MemoryMB, u.MemoryMB, deref(f.MemoryMB)},
-		{"vcpu", l.VCPU, u.VCPU, deref(f.VCPU)},
-	} {
+	}
+	var checks []check
+	if f.ServiceType == catalog.VM {
+		checks = []check{
+			{"vms", l.VMs, u.VMs, 1},
+			{"vm_storage_gb", l.VMStorageGB, u.VMStorageGB, f.StorageGB},
+			{"memory_mb", l.MemoryMB, u.MemoryMB, deref(f.MemoryMB)},
+			{"vcpu", l.VCPU, u.VCPU, deref(f.VCPU)},
+		}
+	} else {
+		checks = []check{
+			{"instances", l.Instances, u.Instances, 1},
+			{"storage_gb", l.StorageGB, u.StorageGB, f.StorageGB},
+			{"connections", l.Connections, u.Connections, deref(f.MaxConnections)},
+		}
+	}
+	for _, c := range checks {
 		if c.requested > 0 && c.used+c.requested > c.allowed {
 			return &QuotaError{Limit: c.limit, Allowed: c.allowed, Used: c.used, Requested: c.requested}
 		}

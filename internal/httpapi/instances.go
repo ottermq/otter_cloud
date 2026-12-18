@@ -317,12 +317,14 @@ func (s *Server) instanceError(w http.ResponseWriter, r *http.Request, err error
 	case errors.Is(err, instances.ErrInstanceNameTaken), errors.Is(err, instances.ErrBusy),
 		errors.Is(err, instances.ErrAlreadyDeleted):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, instances.ErrNoCapacity):
+	case errors.Is(err, instances.ErrNoCapacity), errors.Is(err, instances.ErrNoVMCapacity):
 		w.Header().Set("Retry-After", "3600")
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, instances.ErrInvalidName), errors.Is(err, catalog.ErrFlavorNotFound),
 		errors.Is(err, instances.ErrIdempotencyMismatch), errors.Is(err, instances.ErrConfirmMismatch),
-		errors.Is(err, instances.ErrExpiryTooSoon):
+		errors.Is(err, instances.ErrExpiryTooSoon), errors.Is(err, catalog.ErrImageNotFound),
+		errors.Is(err, instances.ErrInvalidSSHKey), errors.Is(err, instances.ErrImageTooBig),
+		errors.Is(err, instances.ErrVMExpiry):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	default:
 		s.internalError(w, r, err)

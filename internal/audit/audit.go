@@ -32,6 +32,7 @@ const (
 	ActionSubscriptionCancel = "subscription.cancel"
 	ActionNodeAdd            = "node.add"
 	ActionNodeStatus         = "node.set_status"
+	ActionNodeUpdate         = "node.update"
 	ActionClusterAdd         = "cluster.add"
 	ActionClusterStatus      = "cluster.set_status"
 	ActionInstanceCreate     = "instance.create"

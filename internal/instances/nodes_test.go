@@ -232,7 +232,9 @@ func TestNodePrivileges(t *testing.T) {
 	denied(dbtest.RoleAPI, `UPDATE infrastructure_nodes SET status = 'draining'`)
 	denied(dbtest.RoleAPI, `INSERT INTO infrastructure_nodes (name, capacity_memory_mb, capacity_vcpu, capacity_storage_gb, tenant_subnet, service_types)
 		VALUES ('node-x', 1, 1, 1, '10.99.0.0/24', '{postgresql}')`)
-	denied(dbtest.RoleAdmin, `UPDATE infrastructure_nodes SET capacity_storage_gb = 100000`)
+	// Capacities and service types change through UpdateNode (#236); the
+	// subnet, which the edge routes, never does.
+	denied(dbtest.RoleAdmin, `UPDATE infrastructure_nodes SET tenant_subnet = '10.99.0.0/22'`)
 	denied(dbtest.RoleAdmin, `UPDATE clusters SET capacity_connections = 100000`)
 	denied(dbtest.RoleAdmin, `DELETE FROM infrastructure_nodes`)
 	denied(dbtest.RoleWorker, `UPDATE infrastructure_nodes SET status = 'draining'`)

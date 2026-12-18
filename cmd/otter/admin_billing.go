@@ -34,14 +34,14 @@ func runPlanList(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "CODE\tNAME\tPRICE\tINSTANCES\tSTORAGE\tCONNECTIONS\tMEMORY\tVCPU\tPUBLIC\tACTIVE")
+	fmt.Fprintln(tw, "CODE\tNAME\tPRICE\tINSTANCES\tSTORAGE\tCONNECTIONS\tVMS\tVM STORAGE\tMEMORY\tVCPU\tPUBLIC\tACTIVE")
 	for _, p := range plans {
 		price := "free"
 		if p.RequiresPayment() {
 			price = fmt.Sprintf("%d.%02d %s/%s", p.PriceMinor/100, p.PriceMinor%100, p.Currency, p.Interval)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d GB\t%d\t%d MB\t%d\t%s\t%s\n", p.Code, p.Name, price,
-			p.Instances, p.StorageGB, p.Connections, p.MemoryMB, p.VCPU, yesNo(p.Public), yesNo(p.Active))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d GB\t%d\t%d\t%d GB\t%d MB\t%d\t%s\t%s\n", p.Code, p.Name, price,
+			p.Instances, p.StorageGB, p.Connections, p.VMs, p.VMStorageGB, p.MemoryMB, p.VCPU, yesNo(p.Public), yesNo(p.Active))
 	}
 	if err := tw.Flush(); err != nil {
 		return 1

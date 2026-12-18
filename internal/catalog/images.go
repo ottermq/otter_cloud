@@ -33,6 +33,8 @@ type OfferedImage struct {
 	// MinDiskGB is the smallest disk a VM from it can have: its image's,
 	// rounded up, on the node where it is largest.
 	MinDiskGB int `json:"min_disk_gb"`
+	// JailDeckImage is the template, for placement; never shown.
+	JailDeckImage string `json:"-"`
 }
 
 // images.json is the reviewed list of images (Q29): a change to it is a
@@ -170,7 +172,7 @@ func SyncImages(ctx context.Context, db DB, is []Image) ([]string, error) {
 // offeredImagesSQL is the images a VM can be created from now: active, and
 // ready on an active node that hosts VMs.
 const offeredImagesSQL = `
-	SELECT i.code, i.name, i.login_user, ceil(max(n.size_bytes) / 1073741824.0)::int
+	SELECT i.code, i.name, i.login_user, ceil(max(n.size_bytes) / 1073741824.0)::int, i.jaildeck_image
 	FROM vm_images i
 	JOIN node_vm_images n ON n.image = i.jaildeck_image AND n.ready
 	JOIN infrastructure_nodes node ON node.id = n.node_id
@@ -178,13 +180,13 @@ const offeredImagesSQL = `
 
 // OfferedImages lists the images a customer can choose now, by name.
 func OfferedImages(ctx context.Context, db DB) ([]OfferedImage, error) {
-	rows, err := db.Query(ctx, offeredImagesSQL+` GROUP BY i.code, i.name, i.login_user ORDER BY i.name`)
+	rows, err := db.Query(ctx, offeredImagesSQL+` GROUP BY i.code, i.name, i.login_user, i.jaildeck_image ORDER BY i.name`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (OfferedImage, error) {
 		var o OfferedImage
-		return o, row.Scan(&o.Code, &o.Name, &o.LoginUser, &o.MinDiskGB)
+		return o, row.Scan(&o.Code, &o.Name, &o.LoginUser, &o.MinDiskGB, &o.JailDeckImage)
 	})
 }
 
@@ -195,8 +197,8 @@ var ErrImageNotFound = errors.New("no such image; see the catalog for the ones y
 // it now.
 func OfferedImageByCode(ctx context.Context, db Querier, code string) (OfferedImage, error) {
 	var o OfferedImage
-	err := db.QueryRow(ctx, offeredImagesSQL+` AND i.code = $1 GROUP BY i.code, i.name, i.login_user`, code).
-		Scan(&o.Code, &o.Name, &o.LoginUser, &o.MinDiskGB)
+	err := db.QueryRow(ctx, offeredImagesSQL+` AND i.code = $1 GROUP BY i.code, i.name, i.login_user, i.jaildeck_image`, code).
+		Scan(&o.Code, &o.Name, &o.LoginUser, &o.MinDiskGB, &o.JailDeckImage)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OfferedImage{}, ErrImageNotFound
 	}

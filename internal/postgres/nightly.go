@@ -54,7 +54,7 @@ func (d *Driver) NightlyDump(ctx context.Context, db operations.DB, now time.Tim
 	var id, name string
 	err := db.QueryRow(ctx, `
 		SELECT i.id, i.infra_name FROM instances i
-		WHERE i.status = 'running' AND i.storage_state <> 'blocked'
+		WHERE i.service_type = 'postgresql' AND i.status = 'running' AND i.storage_state <> 'blocked'
 		  AND NOT EXISTS (SELECT FROM backup_records b
 			WHERE b.instance_id = i.id AND b.kind = 'dump' AND b.target = 'local' AND b.created_at >= $1)
 		ORDER BY (SELECT max(b.created_at) FROM backup_records b

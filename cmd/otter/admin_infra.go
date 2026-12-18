@@ -24,7 +24,7 @@ func runNodeAdd(args []string, stdout, stderr io.Writer) int {
 		fs.PrintDefaults()
 	}
 	memory := fs.Int("memory-mb", -1, "memory for tenants and cluster jails, in MB (required)")
-	vcpu := fs.Int("vcpu", 0, "vCPUs for dedicated instances, overcommit included")
+	vcpu := fs.Int("vcpu", 0, "vCPUs for VMs, one host CPU each")
 	storage := fs.Int("storage-gb", -1, "storage for tenants, in GB (required)")
 	subnet := fs.String("tenant-subnet", "", "the node's tenant subnet, e.g. 10.64.0.0/22 (required)")
 	types := fs.String("service-types", string(catalog.PostgreSQL), "comma-separated service types the node may host")
@@ -108,6 +108,75 @@ func runClusterAdd(args []string, stdout, stderr io.Writer) int {
 					"storage_gb": c.CapacityStorageGB, "connections": c.CapacityConnections, "databases": c.CapacityDatabases}},
 			fmt.Sprintf("cluster %s added on node %s, active", c.Name, c.Node), nil
 	})
+}
+
+func runNodeSet(args []string, stdout, stderr io.Writer) int {
+	const name = "node set"
+	fs := newFlagSet("admin "+name, "", stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(fs.Output(), "Usage: otter admin node set [-memory-mb N] [-vcpu N] [-storage-gb N] [-service-types list] [-reason text] <name>")
+		fmt.Fprintln(fs.Output(), "\nChanges what is given; the rest stays. A capacity below what is placed is allowed:")
+		fmt.Fprintln(fs.Output(), "placement then puts nothing more on the node. A service type the node still holds")
+		fmt.Fprintln(fs.Output(), "instances of can't be removed.")
+		fmt.Fprintln(fs.Output(), "\nFlags:")
+		fs.PrintDefaults()
+	}
+	memory := fs.Int("memory-mb", -1, "memory for tenants and cluster jails, in MB")
+	vcpu := fs.Int("vcpu", -1, "vCPUs for VMs, one host CPU each")
+	storage := fs.Int("storage-gb", -1, "storage for tenants, in GB")
+	types := fs.String("service-types", "", "comma-separated service types the node may host, e.g. postgresql,vm")
+	reason := fs.String("reason", "", "why, for the audit log")
+	rest, code, done := parseArgs(fs, args, 1, "a node name")
+	if done {
+		return code
+	}
+	if code, ok := checkReason(name, *reason, stderr); !ok {
+		return code
+	}
+	var s instances.NodeSettings
+	for _, p := range []struct {
+		flag *int
+		to   **int
+	}{{memory, &s.CapacityMemoryMB}, {vcpu, &s.CapacityVCPU}, {storage, &s.CapacityStorageGB}} {
+		if *p.flag >= 0 {
+			*p.to = p.flag
+		}
+	}
+	if *types != "" {
+		s.ServiceTypes = []catalog.ServiceType{}
+		for _, t := range strings.Split(*types, ",") {
+			s.ServiceTypes = append(s.ServiceTypes, catalog.ServiceType(strings.TrimSpace(t)))
+		}
+	}
+	if s.CapacityMemoryMB == nil && s.CapacityVCPU == nil && s.CapacityStorageGB == nil && s.ServiceTypes == nil {
+		fmt.Fprintf(stderr, "otter admin %s: give at least one of -memory-mb, -vcpu, -storage-gb, -service-types\n", name)
+		return 2
+	}
+	return infraChange(name, stdout, stderr, func(ctx context.Context, db instances.DB) (audit.Event, string, error) {
+		before, after, err := instances.UpdateNode(ctx, db, rest[0], s)
+		if err != nil {
+			return audit.Event{}, "", err
+		}
+		view := func(n instances.Node) map[string]any {
+			return map[string]any{"memory_mb": n.CapacityMemoryMB, "vcpu": n.CapacityVCPU,
+				"storage_gb": n.CapacityStorageGB, "service_types": n.ServiceTypes}
+		}
+		details := map[string]any{"name": after.Name, "from": view(before), "to": view(after)}
+		if *reason != "" {
+			details["reason"] = *reason
+		}
+		return audit.Event{Action: audit.ActionNodeUpdate, TargetType: "node", TargetID: after.ID, Details: details},
+			fmt.Sprintf("node %s: %d MB, %d vCPU, %d GB, hosts %s", after.Name, after.CapacityMemoryMB,
+				after.CapacityVCPU, after.CapacityStorageGB, joinTypes(after.ServiceTypes)), nil
+	})
+}
+
+func joinTypes(ts []catalog.ServiceType) string {
+	s := make([]string, len(ts))
+	for i, t := range ts {
+		s[i] = string(t)
+	}
+	return strings.Join(s, ",")
 }
 
 func runNodeDrain(args []string, stdout, stderr io.Writer) int {
