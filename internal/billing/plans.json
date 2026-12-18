@@ -4,7 +4,14 @@
       "code": "founder-beta", "name": "Founder Beta",
       "price_minor": 0, "currency": "BRL", "interval": "none",
       "max_instances": 2, "max_storage_gb": 10, "max_connections": 60,
-      "max_memory_mb": 0, "max_vcpu": 0,
+      "max_memory_mb": 0, "max_vcpu": 0, "max_vms": 0, "max_vm_storage_gb": 0,
+      "public": false
+    },
+    {
+      "code": "founder-vms", "name": "Founder Beta with VMs",
+      "price_minor": 0, "currency": "BRL", "interval": "none",
+      "max_instances": 2, "max_storage_gb": 10, "max_connections": 60,
+      "max_memory_mb": 4096, "max_vcpu": 4, "max_vms": 2, "max_vm_storage_gb": 80,
       "public": false
     }
   ]

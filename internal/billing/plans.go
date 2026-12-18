@@ -22,14 +22,17 @@ type DB interface {
 }
 
 // Limits are what an account may hold at once, summed over its instances.
-// Memory and vCPU are for dedicated instances; a shared database uses
-// neither.
+// Instances, StorageGB and Connections are its databases'; VMs,
+// VMStorageGB, MemoryMB and VCPU its VMs' (Q29), since a shared database
+// uses no memory or CPU of its own.
 type Limits struct {
 	Instances   int `json:"max_instances"`
 	StorageGB   int `json:"max_storage_gb"`
 	Connections int `json:"max_connections"`
 	MemoryMB    int `json:"max_memory_mb"`
 	VCPU        int `json:"max_vcpu"`
+	VMs         int `json:"max_vms"`
+	VMStorageGB int `json:"max_vm_storage_gb"`
 }
 
 // Plan is a commercial offering (domain-model.md Plan).
@@ -94,7 +97,7 @@ func check(ps []Plan) error {
 			return fmt.Errorf("plan %s: currency must be an ISO 4217 code, like BRL", p.Code)
 		case p.Interval != "month" && p.Interval != "none":
 			return fmt.Errorf("plan %s: interval must be month or none", p.Code)
-		case l.Instances < 0 || l.StorageGB < 0 || l.Connections < 0 || l.MemoryMB < 0 || l.VCPU < 0:
+		case l.Instances < 0 || l.StorageGB < 0 || l.Connections < 0 || l.MemoryMB < 0 || l.VCPU < 0 || l.VMs < 0 || l.VMStorageGB < 0:
 			return fmt.Errorf("plan %s: limits must not be negative", p.Code)
 		}
 		seen[p.Code] = true
@@ -144,10 +147,10 @@ func SyncPlans(ctx context.Context, db DB, ps []Plan) ([]string, error) {
 		if !ok {
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO plans (code, name, price_minor, currency, "interval",
-					max_instances, max_storage_gb, max_connections, max_memory_mb, max_vcpu, public)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+					max_instances, max_storage_gb, max_connections, max_memory_mb, max_vcpu, max_vms, max_vm_storage_gb, public)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 				p.Code, p.Name, p.PriceMinor, p.Currency, p.Interval,
-				p.Instances, p.StorageGB, p.Connections, p.MemoryMB, p.VCPU, p.Public); err != nil {
+				p.Instances, p.StorageGB, p.Connections, p.MemoryMB, p.VCPU, p.VMs, p.VMStorageGB, p.Public); err != nil {
 				return nil, fmt.Errorf("add plan %s: %w", p.Code, err)
 			}
 			changes = append(changes, "added plan "+p.Code)
@@ -174,9 +177,9 @@ func SyncPlans(ctx context.Context, db DB, ps []Plan) ([]string, error) {
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE plans SET name = $2, max_instances = $3, max_storage_gb = $4, max_connections = $5,
-				max_memory_mb = $6, max_vcpu = $7, public = $8, active = true, updated_at = now()
+				max_memory_mb = $6, max_vcpu = $7, max_vms = $8, max_vm_storage_gb = $9, public = $10, active = true, updated_at = now()
 			WHERE code = $1`,
-			p.Code, p.Name, p.Instances, p.StorageGB, p.Connections, p.MemoryMB, p.VCPU, p.Public); err != nil {
+			p.Code, p.Name, p.Instances, p.StorageGB, p.Connections, p.MemoryMB, p.VCPU, p.VMs, p.VMStorageGB, p.Public); err != nil {
 			return nil, fmt.Errorf("update plan %s: %w", p.Code, err)
 		}
 		for _, w := range what {
@@ -207,7 +210,7 @@ type querier interface {
 func listPlans(ctx context.Context, q querier) ([]Plan, error) {
 	rows, err := q.Query(ctx, `
 		SELECT code, name, price_minor, currency, "interval",
-			max_instances, max_storage_gb, max_connections, max_memory_mb, max_vcpu, public, active
+			max_instances, max_storage_gb, max_connections, max_memory_mb, max_vcpu, max_vms, max_vm_storage_gb, public, active
 		FROM plans ORDER BY code`)
 	if err != nil {
 		return nil, err
@@ -215,7 +218,7 @@ func listPlans(ctx context.Context, q querier) ([]Plan, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Plan, error) {
 		var p Plan
 		err := row.Scan(&p.Code, &p.Name, &p.PriceMinor, &p.Currency, &p.Interval,
-			&p.Instances, &p.StorageGB, &p.Connections, &p.MemoryMB, &p.VCPU, &p.Public, &p.Active)
+			&p.Instances, &p.StorageGB, &p.Connections, &p.MemoryMB, &p.VCPU, &p.VMs, &p.VMStorageGB, &p.Public, &p.Active)
 		return p, err
 	})
 }

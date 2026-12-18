@@ -197,23 +197,29 @@ func Delete(ctx context.Context, tx pgx.Tx, accountID, id, confirm, requestedBy 
 
 // Usage is what an account's instances hold: every instance that isn't
 // deleted, failed ones included. The quota check and the subscription page
-// both use it, so they can't disagree.
+// both use it, so they can't disagree. Instances, StorageGB and
+// Connections are its databases'; the rest its VMs' (billing.Limits).
 type Usage struct {
 	Instances   int
 	StorageGB   int
 	Connections int
 	MemoryMB    int
 	VCPU        int
+	VMs         int
+	VMStorageGB int
 }
 
 // AccountUsage sums the account's allocations.
 func AccountUsage(ctx context.Context, db DB, accountID string) (Usage, error) {
 	var u Usage
 	err := db.QueryRow(ctx, `
-		SELECT count(*), coalesce(sum(storage_gb), 0), coalesce(sum(max_connections), 0),
-			coalesce(sum(memory_mb), 0), coalesce(sum(vcpu), 0)
+		SELECT count(*) FILTER (WHERE service_type = 'postgresql'),
+			coalesce(sum(storage_gb) FILTER (WHERE service_type = 'postgresql'), 0),
+			coalesce(sum(max_connections), 0), coalesce(sum(memory_mb), 0), coalesce(sum(vcpu), 0),
+			count(*) FILTER (WHERE service_type = 'vm'),
+			coalesce(sum(storage_gb) FILTER (WHERE service_type = 'vm'), 0)
 		FROM instances WHERE account_id = $1 AND status <> 'deleted'`, accountID).
-		Scan(&u.Instances, &u.StorageGB, &u.Connections, &u.MemoryMB, &u.VCPU)
+		Scan(&u.Instances, &u.StorageGB, &u.Connections, &u.MemoryMB, &u.VCPU, &u.VMs, &u.VMStorageGB)
 	if err != nil {
 		return Usage{}, fmt.Errorf("sum the account's instances: %w", err)
 	}
@@ -227,19 +233,19 @@ type LimitView struct {
 	Allocated int `json:"allocated"`
 }
 
-// Allowance pairs each nonzero limit with the account's usage, keyed as
-// QuotaError names limits. Memory and vCPU appear only when the plan
-// allows them.
+// Allowance pairs each limit with the account's usage, keyed as
+// QuotaError names limits. The VM limits appear only when the plan allows
+// VMs.
 func Allowance(l billing.Limits, u Usage) map[string]LimitView {
 	m := map[string]LimitView{
 		"instances":   {l.Instances, u.Instances},
 		"storage_gb":  {l.StorageGB, u.StorageGB},
 		"connections": {l.Connections, u.Connections},
 	}
-	if l.MemoryMB > 0 {
+	if l.VMs > 0 {
+		m["vms"] = LimitView{l.VMs, u.VMs}
+		m["vm_storage_gb"] = LimitView{l.VMStorageGB, u.VMStorageGB}
 		m["memory_mb"] = LimitView{l.MemoryMB, u.MemoryMB}
-	}
-	if l.VCPU > 0 {
 		m["vcpu"] = LimitView{l.VCPU, u.VCPU}
 	}
 	return m

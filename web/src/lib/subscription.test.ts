@@ -15,6 +15,23 @@ describe('limitRows', () => {
     ])
   })
 
+  it('names a plan\'s VM limits after its database ones', () => {
+    const rows = limitRows({
+      vcpu: { allowed: 4, allocated: 1 },
+      memory_mb: { allowed: 4096, allocated: 1024 },
+      vm_storage_gb: { allowed: 80, allocated: 20 },
+      vms: { allowed: 2, allocated: 1 },
+      instances: { allowed: 2, allocated: 0 },
+    })
+    expect(rows.map((r) => [r.label, r.usage])).toEqual([
+      ['Databases', '0 of 2'],
+      ['VMs', '1 of 2'],
+      ['VM disk', '20 of 80 GB'],
+      ['VM memory', '1024 of 4096 MB'],
+      ['VM vCPUs', '1 of 4'],
+    ])
+  })
+
   it('still shows a limit it has no words for', () => {
     expect(limitRows({ gpus: { allowed: 1, allocated: 0 } }).map((r) => r.label)).toEqual(['gpus'])
   })

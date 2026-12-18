@@ -22,19 +22,25 @@ func founder() billing.Plan {
 		Limits: billing.Limits{Instances: 2, StorageGB: 10, Connections: 60}}
 }
 
+func founderVMs() billing.Plan {
+	return billing.Plan{Code: "founder-vms", Name: "Founder Beta with VMs", Currency: "BRL", Interval: "none",
+		Limits: billing.Limits{Instances: 2, StorageGB: 10, Connections: 60, VMs: 2, VMStorageGB: 80, MemoryMB: 4096, VCPU: 4}}
+}
+
 func paid() billing.Plan {
 	return billing.Plan{Code: "pro", Name: "Pro", PriceMinor: 4900, Currency: "BRL", Interval: "month",
 		Limits: billing.Limits{Instances: 5, StorageGB: 50, Connections: 200}, Public: true}
 }
 
-// TestSeedIsQ12 pins plans.json to the decision it comes from
-// (open-questions.md Q12). Changing one means changing the other.
+// TestSeedIsQ12 pins plans.json to the decisions it comes from
+// (open-questions.md Q12, and Q29 for the plan with VMs). Changing one
+// means changing the other.
 func TestSeedIsQ12(t *testing.T) {
 	got, err := billing.Seed()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []billing.Plan{founder()}; !reflect.DeepEqual(got, want) {
+	if want := []billing.Plan{founder(), founderVMs()}; !reflect.DeepEqual(got, want) {
 		t.Errorf("seed = %+v, want %+v", got, want)
 	}
 }
@@ -221,10 +227,10 @@ func TestSyncPlans(t *testing.T) {
 	ctx := context.Background()
 	mig := db.ConnAs(dbtest.RoleMigrator)
 
-	if changes, err := billing.SyncPlans(ctx, mig, []billing.Plan{founder()}); err != nil || len(changes) != 0 {
+	if changes, err := billing.SyncPlans(ctx, mig, []billing.Plan{founder(), founderVMs()}); err != nil || len(changes) != 0 {
 		t.Errorf("same seed again = %q, %v; want no changes", changes, err)
 	}
-	changes, err := billing.SyncPlans(ctx, mig, []billing.Plan{founder(), paid()})
+	changes, err := billing.SyncPlans(ctx, mig, []billing.Plan{founder(), founderVMs(), paid()})
 	if err != nil || !slices.Equal(changes, []string{"added plan pro"}) {
 		t.Errorf("add = %q, %v", changes, err)
 	}
@@ -240,7 +246,7 @@ func TestSyncPlans(t *testing.T) {
 	}
 	bigger := founder()
 	bigger.StorageGB = 20
-	changes, err = billing.SyncPlans(ctx, mig, []billing.Plan{bigger})
+	changes, err = billing.SyncPlans(ctx, mig, []billing.Plan{bigger, founderVMs()})
 	if err != nil || len(changes) != 2 || !strings.Contains(changes[0], "limits") || changes[1] != "deactivated plan pro" {
 		t.Errorf("change limits, drop pro = %q, %v", changes, err)
 	}

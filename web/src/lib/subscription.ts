@@ -48,8 +48,10 @@ const limitWords: [key: string, label: string, unit: string][] = [
   ['instances', 'Databases', ''],
   ['storage_gb', 'Storage', ' GB'],
   ['connections', 'Connections', ''],
-  ['memory_mb', 'Memory', ' MB'],
-  ['vcpu', 'vCPUs', ''],
+  ['vms', 'VMs', ''],
+  ['vm_storage_gb', 'VM disk', ' GB'],
+  ['memory_mb', 'VM memory', ' MB'],
+  ['vcpu', 'VM vCPUs', ''],
 ]
 
 // limitRows lists the plan's limits in a fixed order, each with its usage in
