@@ -185,7 +185,8 @@ func Create(ctx context.Context, tx pgx.Tx, r CreateRequest) (Created, error) {
 		return Created{}, err
 	}
 	if f.ServiceType != catalog.PostgreSQL || f.MaxConnections == nil {
-		return Created{}, fmt.Errorf("flavor %s is not a shared database", f.Code)
+		// Not a database's flavor: VMs are created another way (#237).
+		return Created{}, catalog.ErrFlavorNotFound
 	}
 	if err := checkQuota(ctx, tx, r.AccountID, ent.Limits, f); err != nil {
 		return Created{}, err

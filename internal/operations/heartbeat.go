@@ -8,12 +8,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ottermq/otter_cloud/internal/catalog"
 	"github.com/ottermq/otter_cloud/internal/jaildeck"
 )
 
-// NetworkChecker reads the host's tenant networks from JailDeck.
+// NetworkChecker reads the host's tenant networks and image templates
+// from JailDeck.
 type NetworkChecker interface {
 	Networks(ctx context.Context) (jaildeck.Networks, error)
+	VMImages(ctx context.Context) (jaildeck.VMImages, error)
 }
 
 // DefaultHeartbeatEvery is how often the worker records that it is alive,
@@ -73,6 +76,31 @@ func (w *Worker) heartbeat(ctx context.Context, now time.Time) {
 	}
 	w.Metrics.lastBackups(last)
 	w.Metrics.PlatformDB(true)
+	w.recordImages(ctx)
+}
+
+// recordImages records which image templates the node's JailDeck has, so
+// the catalog offers only images some node can create a VM from (#235).
+// A failure is logged and leaves the last record: the catalog then offers
+// what the node had.
+func (w *Worker) recordImages(ctx context.Context) {
+	if w.JailDeck == nil {
+		return
+	}
+	got, err := w.JailDeck.VMImages(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			w.log().Error("read vm images", "err", err)
+		}
+		return
+	}
+	is := make([]catalog.NodeImage, len(got.Images))
+	for i, img := range got.Images {
+		is[i] = catalog.NodeImage{Name: img.Name, Ready: img.Ready, SizeBytes: img.Size}
+	}
+	if err := catalog.RecordNodeImages(ctx, w.DB, is); err != nil && ctx.Err() == nil {
+		w.log().Error("record vm images", "err", err)
+	}
 }
 
 func (w *Worker) checkJailDeck(ctx context.Context) {

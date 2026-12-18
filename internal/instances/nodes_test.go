@@ -83,7 +83,7 @@ func TestAddNodeRefuses(t *testing.T) {
 	hostBits := node("node-03", "10.64.8.0/22")
 	hostBits.TenantSubnet = netip.MustParsePrefix("10.64.8.1/22")
 	vm := node("node-03", "10.64.8.0/22")
-	vm.ServiceTypes = []catalog.ServiceType{"vm"}
+	vm.ServiceTypes = []catalog.ServiceType{"gpu"}
 	for name, n := range map[string]instances.Node{
 		"bad name":      node("Node_03", "10.64.8.0/22"),
 		"host bits":     hostBits,

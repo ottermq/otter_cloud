@@ -22,15 +22,20 @@ type DB interface {
 // type has a driver in the worker that knows how to provision it.
 type ServiceType string
 
-// PostgreSQL is a database in a shared PostgreSQL cluster (Q20).
-const PostgreSQL ServiceType = "postgresql"
+const (
+	// PostgreSQL is a database in a shared PostgreSQL cluster (Q20).
+	PostgreSQL ServiceType = "postgresql"
+	// VM is a Linux guest on bhyve, created from an image (Q29).
+	VM ServiceType = "vm"
+)
 
 var serviceTypeNames = map[ServiceType]string{
 	PostgreSQL: "PostgreSQL",
+	VM:         "Virtual machine",
 }
 
 // ServiceTypes are the known service types, in display order.
-var ServiceTypes = []ServiceType{PostgreSQL}
+var ServiceTypes = []ServiceType{PostgreSQL, VM}
 
 // Valid reports whether t is a known service type.
 func (t ServiceType) Valid() bool {
@@ -43,7 +48,8 @@ func (t ServiceType) Name() string { return serviceTypeNames[t] }
 
 // Flavor is a technical size an instance can be created with. Which fields
 // are set depends on the service type: a shared database has storage and
-// connections, and no memory or CPU of its own.
+// connections, and no memory or CPU of its own; a VM has memory, vCPUs and
+// a disk (StorageGB), and no connection limit.
 type Flavor struct {
 	Code           string      `json:"code"`
 	ServiceType    ServiceType `json:"service_type"`
@@ -99,6 +105,9 @@ func check(fs []Flavor) error {
 		}
 		if f.ServiceType == PostgreSQL && (f.MaxConnections == nil || f.MemoryMB != nil || f.VCPU != nil) {
 			return fmt.Errorf("flavor %s: a shared database has max_connections, and no memory_mb or vcpu", f.Code)
+		}
+		if f.ServiceType == VM && (f.MaxConnections != nil || f.MemoryMB == nil || f.VCPU == nil) {
+			return fmt.Errorf("flavor %s: a VM has memory_mb and vcpu, and no max_connections", f.Code)
 		}
 		seen[f.Code] = true
 	}

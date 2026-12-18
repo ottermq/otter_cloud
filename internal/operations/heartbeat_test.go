@@ -186,3 +186,41 @@ func TestHeartbeatChecksJailDeck(t *testing.T) {
 		})
 	}
 }
+
+// At each heartbeat the worker records which image templates its node's
+// JailDeck has, so the catalog offers only images a node can create a VM
+// from (#235).
+func TestHeartbeatRecordsImages(t *testing.T) {
+	f := newFixture(t, "node-a")
+	jd := jaildecktest.New(t)
+	jd.SetVMImages(jaildeck.VMImage{Name: "debian-13", Ready: true, Size: 3 << 30}, jaildeck.VMImage{Name: "arch", Size: 2 << 30})
+	reg := prometheus.NewRegistry()
+	w := f.newWorker(nil)
+	w.Poll, w.HeartbeatEvery, w.Metrics, w.JailDeck = 20*time.Millisecond, time.Hour, operations.NewMetrics(reg), jd.Client()
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan error)
+	go func() { stopped <- w.Run(ctx, f.worker("node-a")) }()
+	got := map[string]bool{}
+	waitFor(t, func() bool {
+		rows, err := f.db.ConnAs(dbtest.RoleAdmin).Query(context.Background(), `SELECT image, ready FROM node_vm_images`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		clear(got)
+		for rows.Next() {
+			var name string
+			var ready bool
+			if err := rows.Scan(&name, &ready); err != nil {
+				t.Fatal(err)
+			}
+			got[name] = ready
+		}
+		return len(got) == 2
+	})
+	cancel()
+	<-stopped
+	if !got["debian-13"] || got["arch"] {
+		t.Errorf("recorded %v, want debian-13 ready and arch not", got)
+	}
+}

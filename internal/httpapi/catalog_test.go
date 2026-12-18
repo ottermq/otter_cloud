@@ -3,11 +3,13 @@ package httpapi_test
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"reflect"
 	"testing"
 
 	"github.com/ottermq/otter_cloud/internal/catalog"
 	"github.com/ottermq/otter_cloud/internal/dbtest"
+	"github.com/ottermq/otter_cloud/internal/instances"
 )
 
 // signedUp is a browser logged in as a new user.
@@ -59,5 +61,41 @@ func TestCatalogLeavesOutInactiveFlavors(t *testing.T) {
 	}
 	if types, _ := body["service_types"].([]any); types == nil || len(types) != 0 {
 		t.Errorf("service_types = %v, want an empty list", body["service_types"])
+	}
+}
+
+// VMs are offered only once a node that hosts them has an image ready
+// (#235); until then the catalog lists databases alone, as TestCatalog
+// shows.
+func TestCatalogOffersVMsWithAnImage(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, err := instances.AddNode(ctx, e.db.ConnAs(dbtest.RoleAdmin), instances.Node{Name: "node-vm", CapacityMemoryMB: 65536,
+		CapacityStorageGB: 1000, TenantSubnet: netip.MustParsePrefix("10.64.0.0/22"),
+		ServiceTypes: []catalog.ServiceType{catalog.PostgreSQL, catalog.VM}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := catalog.RecordNodeImages(ctx, e.db.ConnAs(e.db.NodeRole("node-vm")),
+		[]catalog.NodeImage{{Name: "debian-13", Ready: true, SizeBytes: 3 << 30}}); err != nil {
+		t.Fatal(err)
+	}
+	resp, body := e.do(e.signedUp("ana@example.com"), "GET", "/api/catalog", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("catalog: %d %v", resp.StatusCode, body)
+	}
+	types, _ := body["service_types"].([]any)
+	if len(types) != 2 {
+		t.Fatalf("service_types = %v, want postgresql and vm", types)
+	}
+	want := map[string]any{
+		"code": "vm", "name": "Virtual machine",
+		"flavors": []any{
+			map[string]any{"code": "vm-small", "service_type": "vm", "name": "Small", "storage_gb": 20.0, "memory_mb": 1024.0, "vcpu": 1.0},
+			map[string]any{"code": "vm-medium", "service_type": "vm", "name": "Medium", "storage_gb": 40.0, "memory_mb": 2048.0, "vcpu": 2.0},
+		},
+		"images": []any{map[string]any{"code": "debian-13", "name": "Debian 13 (trixie)", "login_user": "debian", "min_disk_gb": 3.0}},
+	}
+	if !reflect.DeepEqual(types[1], want) {
+		t.Errorf("vm = %v\nwant %v", types[1], want)
 	}
 }
