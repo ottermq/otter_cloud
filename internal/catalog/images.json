@@ -1,0 +1,9 @@
+{
+  "images": [
+    {"code": "debian-13",   "name": "Debian 13 (trixie)", "jaildeck_image": "debian-13",    "login_user": "debian"},
+    {"code": "ubuntu-2604", "name": "Ubuntu 26.04 LTS",   "jaildeck_image": "ubuntu-26.04", "login_user": "ubuntu"},
+    {"code": "fedora-44",   "name": "Fedora 44",          "jaildeck_image": "fedora-44",    "login_user": "fedora"},
+    {"code": "alpine-324",  "name": "Alpine 3.24",        "jaildeck_image": "alpine-3.24",  "login_user": "alpine"},
+    {"code": "arch",        "name": "Arch Linux",         "jaildeck_image": "arch",         "login_user": "arch"}
+  ]
+}

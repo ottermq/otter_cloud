@@ -10,6 +10,11 @@ const catalog = {
       { code: 'db-small', name: 'Small', storage_gb: 2, max_connections: 20 },
       { code: 'db-medium', name: 'Medium', storage_gb: 5, max_connections: 30 },
     ],
+  }, {
+    code: 'vm',
+    name: 'Virtual machine',
+    flavors: [{ code: 'vm-small', name: 'Tiny VM', storage_gb: 20, memory_mb: 1024, vcpu: 1 }],
+    images: [{ code: 'debian-13', name: 'Debian 13', login_user: 'debian', min_disk_gb: 3 }],
   }],
 }
 
@@ -74,6 +79,14 @@ describe('the create form', () => {
     await screen.findByLabelText(/^Small: 2 GB, 20 connections/)
     expect(document.body.textContent).not.toContain('db-small')
     expect(document.body.textContent).toContain('1 database, 8 GB')
+  })
+
+  it('offers database flavors only, never a VM\'s', async () => {
+    stubAPI({})
+    render(CreateDatabase, { pollMs: 5 })
+    await screen.findByLabelText(/^Small: 2 GB/)
+    expect(screen.queryByLabelText(/Tiny VM/)).toBeNull()
+    expect(document.body.textContent).not.toContain('Virtual machine')
   })
 
   it('sends the chosen flavor, and no expiry unless one is set', async () => {

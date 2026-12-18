@@ -111,6 +111,27 @@ func (c *Client) Networks(ctx context.Context) (Networks, error) {
 	return n, c.do(ctx, http.MethodGet, "/api/networks", nil, &n)
 }
 
+// VMImage is one of the host's image templates for guests (JD-037).
+type VMImage struct {
+	Name string `json:"name"`
+	// Ready is whether the image's @base exists: only then can a guest be
+	// cloned from it.
+	Ready bool `json:"ready"`
+	// Size is the image's disk in bytes, the smallest a guest's can be.
+	Size int64 `json:"size"`
+}
+
+// VMImages is the host's image templates.
+type VMImages struct {
+	Images []VMImage `json:"images"`
+}
+
+// VMImages lists the host's image templates.
+func (c *Client) VMImages(ctx context.Context) (VMImages, error) {
+	var i VMImages
+	return i, c.do(ctx, http.MethodGet, "/api/vm-images", nil, &i)
+}
+
 // Jail shows one jail; IsNotFound(err) when there is none by that name.
 func (c *Client) Jail(ctx context.Context, name string) (Jail, error) {
 	var j Jail

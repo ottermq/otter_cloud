@@ -25,14 +25,23 @@ func medium() catalog.Flavor {
 	return catalog.Flavor{Code: "db-medium", ServiceType: catalog.PostgreSQL, Name: "Medium", StorageGB: 5, MaxConnections: ptr(30)}
 }
 
-// TestSeedIsQ12 pins flavors.json to the decision it comes from
-// (open-questions.md Q12). Changing one means changing the other.
+func vmSmall() catalog.Flavor {
+	return catalog.Flavor{Code: "vm-small", ServiceType: catalog.VM, Name: "Small", StorageGB: 20, MemoryMB: ptr(1024), VCPU: ptr(1)}
+}
+
+func vmMedium() catalog.Flavor {
+	return catalog.Flavor{Code: "vm-medium", ServiceType: catalog.VM, Name: "Medium", StorageGB: 40, MemoryMB: ptr(2048), VCPU: ptr(2)}
+}
+
+// TestSeedIsQ12 pins flavors.json to the decisions it comes from
+// (open-questions.md Q12 for databases, Q29 for VMs). Changing one means
+// changing the other.
 func TestSeedIsQ12(t *testing.T) {
 	got, err := catalog.Seed()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []catalog.Flavor{small(), medium()}; !reflect.DeepEqual(got, want) {
+	if want := []catalog.Flavor{small(), medium(), vmSmall(), vmMedium()}; !reflect.DeepEqual(got, want) {
 		t.Errorf("seed = %+v, want %+v", got, want)
 	}
 }
@@ -103,12 +112,12 @@ func TestSyncRefusesChangedSizes(t *testing.T) {
 	bigger := small()
 	bigger.StorageGB = 3
 	newOne := catalog.Flavor{Code: "db-large", ServiceType: catalog.PostgreSQL, Name: "Large", StorageGB: 10, MaxConnections: ptr(60)}
-	_, err := catalog.Sync(ctx, mig, []catalog.Flavor{bigger, medium(), newOne})
+	_, err := catalog.Sync(ctx, mig, []catalog.Flavor{bigger, medium(), vmSmall(), vmMedium(), newOne})
 	if !errors.Is(err, catalog.ErrSizeChanged) || !strings.Contains(err.Error(), "db-small") {
 		t.Fatalf("err = %v, want ErrSizeChanged naming db-small", err)
 	}
 	// One transaction: the new flavor listed alongside wasn't added either.
-	if got := codes(t, db.ConnAs(dbtest.RoleAPI)); !slices.Equal(got, []string{"db-small", "db-medium"}) {
+	if got := codes(t, db.ConnAs(dbtest.RoleAPI)); !slices.Equal(got, []string{"db-small", "db-medium", "vm-small", "vm-medium"}) {
 		t.Errorf("active = %q, want the catalog unchanged", got)
 	}
 }
@@ -134,6 +143,9 @@ func TestSyncRefusesBadFlavors(t *testing.T) {
 		"no storage":      {{Code: "db-zero", ServiceType: catalog.PostgreSQL, Name: "Zero", MaxConnections: ptr(1)}},
 		"no name":         {{Code: "db-x", ServiceType: catalog.PostgreSQL, StorageGB: 1, MaxConnections: ptr(1)}},
 		"zero connection": {{Code: "db-x", ServiceType: catalog.PostgreSQL, Name: "X", StorageGB: 1, MaxConnections: ptr(0)}},
+		"vm, no memory":   {{Code: "vm-x", ServiceType: catalog.VM, Name: "X", StorageGB: 20, VCPU: ptr(1)}},
+		"vm, no vcpu":     {{Code: "vm-x", ServiceType: catalog.VM, Name: "X", StorageGB: 20, MemoryMB: ptr(512)}},
+		"vm, connections": {{Code: "vm-x", ServiceType: catalog.VM, Name: "X", StorageGB: 20, MemoryMB: ptr(512), VCPU: ptr(1), MaxConnections: ptr(5)}},
 	} {
 		if _, err := catalog.Sync(context.Background(), mig, fs); err == nil {
 			t.Errorf("%s: accepted", name)

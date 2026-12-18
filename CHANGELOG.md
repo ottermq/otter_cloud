@@ -14,6 +14,17 @@ Before 1.0 breaking changes are allowed, but never silent.
 
 ### Added
 
+- VMs in the catalog (#235, M9 VM MVP): the `vm` service type, flavors
+  `vm-small` (1 vCPU, 1 GB, 20 GB disk) and `vm-medium` (2 vCPU, 2 GB,
+  40 GB), and the images a VM can be created from, reviewed in
+  `internal/catalog/images.json` and synced by `otter migrate`. At each
+  heartbeat the worker records which image templates its node's JailDeck
+  has; an image is offered only while a node that hosts VMs has it ready.
+  **API:** `GET /api/catalog` lists `vm` with its flavors and `images`
+  (code, name, login user, smallest disk) once one is offered; the
+  portal's database form keeps to PostgreSQL. A VM's flavor sent to
+  `POST /api/instances` is a 400, as an unknown flavor is.
+
 - The worker checks JailDeck at each heartbeat and exports
   `otter_jaildeck_up` and `otter_jaildeck_networks_missing`; the edge's
   rules gain `JailDeckDown` and `JailNetworksMissing` (#200). A node whose
@@ -212,6 +223,10 @@ Before 1.0 breaking changes are allowed, but never silent.
 - `0025_data_retention`: `purge_personal_data()` for `otter_api` and
   `erase_user(uuid)` for `otter_admin`, SECURITY DEFINER functions; the
   roles still can't delete or update those rows directly.
+- `0026_vm_catalog`: service type `vm` for flavors (memory and vCPUs, no
+  connections) and nodes; `vm_images`, synced from `images.json`;
+  `node_vm_images`, each node's image templates, which a node's worker
+  may write for its own node only.
 
 ## v0.6.0 (2026-11-03): M6 Customer Portal
 

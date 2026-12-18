@@ -41,6 +41,11 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "otter migrate: %v\n", err)
 		return 1
 	}
+	images, err := catalog.SeedImages()
+	if err != nil {
+		fmt.Fprintf(stderr, "otter migrate: %v\n", err)
+		return 1
+	}
 	plans, err := billing.Seed()
 	if err != nil {
 		fmt.Fprintf(stderr, "otter migrate: %v\n", err)
@@ -77,7 +82,7 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "otter migrate: %v\n", err)
 		return 1
 	}
-	// Flavors and plans are reviewed config shipped with the binary, so
+	// Flavors, images and plans are reviewed config shipped with the binary, so
 	// they are synced on every run, after the schema they need.
 	flavorChanges, err := catalog.Sync(ctx, conn, flavors)
 	for _, c := range flavorChanges {
@@ -85,6 +90,14 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "otter migrate: catalog: %v\n", err)
+		return 1
+	}
+	imageChanges, err := catalog.SyncImages(ctx, conn, images)
+	for _, c := range imageChanges {
+		fmt.Fprintln(stdout, c)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "otter migrate: images: %v\n", err)
 		return 1
 	}
 	planChanges, err := billing.SyncPlans(ctx, conn, plans)
@@ -95,7 +108,7 @@ func runMigrate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "otter migrate: plans: %v\n", err)
 		return 1
 	}
-	if len(done) == 0 && len(flavorChanges) == 0 && len(planChanges) == 0 {
+	if len(done) == 0 && len(flavorChanges) == 0 && len(imageChanges) == 0 && len(planChanges) == 0 {
 		fmt.Fprintln(stdout, "up to date")
 	}
 	return 0

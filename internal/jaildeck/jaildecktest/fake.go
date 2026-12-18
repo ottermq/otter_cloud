@@ -45,6 +45,8 @@ type Server struct {
 	holds     map[string]bool
 	// missing are the networks GET /api/networks reports missing.
 	missing []jaildeck.Network
+	// images are what GET /api/vm-images lists.
+	images []jaildeck.VMImage
 }
 
 var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
@@ -74,6 +76,7 @@ func New(t *testing.T, jails ...jaildeck.Jail) *Server {
 	mux.HandleFunc("POST /api/jails/{name}/exec", s.execute)
 	mux.HandleFunc("GET /api/audit", s.auditList)
 	mux.HandleFunc("GET /api/networks", s.networks)
+	mux.HandleFunc("GET /api/vm-images", s.vmImages)
 	mux.HandleFunc("PUT /api/jails/{name}/snapshots/{snapshot}", s.snapshot)
 	mux.HandleFunc("DELETE /api/jails/{name}/snapshots/{snapshot}", s.destroySnapshot)
 	srv := &http.Server{Handler: s.auth(mux), ReadHeaderTimeout: 5 * time.Second}
@@ -141,6 +144,19 @@ func (s *Server) SetMissing(names ...string) {
 	for _, n := range names {
 		s.missing = append(s.missing, jaildeck.Network{Name: n, Bridge: "jdn9"})
 	}
+}
+
+// SetVMImages makes GET /api/vm-images list these image templates.
+func (s *Server) SetVMImages(images ...jaildeck.VMImage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.images = append([]jaildeck.VMImage(nil), images...)
+}
+
+func (s *Server) vmImages(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	reply(w, jaildeck.VMImages{Images: append([]jaildeck.VMImage{}, s.images...)})
 }
 
 func (s *Server) networks(w http.ResponseWriter, _ *http.Request) {

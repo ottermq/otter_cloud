@@ -44,9 +44,10 @@
         authed<Catalog>('/catalog'),
         authed<SubscriptionAnswer>('/subscription'),
       ])
-      catalog = c
+      // Databases only: VMs have a page of their own (#243).
+      catalog = { service_types: c.service_types.filter((t) => t.code === 'postgresql') }
       answer = sub
-      flavor = c.service_types[0]?.flavors[0]?.code ?? ''
+      flavor = catalog.service_types[0]?.flavors[0]?.code ?? ''
     } catch (err) {
       loadError = (err as Error).message
     }
